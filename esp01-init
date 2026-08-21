@@ -1,0 +1,71 @@
+#include <SoftwareSerial.h>
+
+SoftwareSerial espSerial(2, 3); // Arduino Pin 2 (RX) <- ESP TX, Pin 3 (TX) -> ESP RX (via divider)
+const int LED_PIN = 13;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
+  Serial.begin(9600);
+  espSerial.begin(9600);
+
+  delay(2000);
+  Serial.println("\n--- Starting Setup ---");
+
+  sendAT("AT+RST", 2000);
+  sendAT("AT+CWMODE=1", 1000);
+  sendAT("AT+CIPMUX=1", 1000);        // Enable multiple connections
+  sendAT("AT+CIPSERVER=1,80", 1000);  // Open Port 80 Web Server
+  sendAT("AT+CIFSR", 2000);          // Show IP
+
+  Serial.println("--- READY TO ACCEPT WEB COMMANDS ---");
+}
+
+void loop() {
+  if (espSerial.available()) {
+    if (espSerial.find("+IPD,")) {
+      delay(200);
+
+      int connectionId = espSerial.read() - '0'; 
+      String request = espSerial.readStringUntil('\r');
+      Serial.println("Incoming Web Request: " + request);
+
+      if (request.indexOf("/led/on") != -1) {
+        digitalWrite(LED_PIN, HIGH);
+        Serial.println("--> Action: LED ON");
+        sendResponse(connectionId, "LED IS ON");
+      } 
+      else if (request.indexOf("/led/off") != -1) {
+        digitalWrite(LED_PIN, LOW);
+        Serial.println("--> Action: LED OFF");
+        sendResponse(connectionId, "LED IS OFF");
+      } 
+      else {
+        sendResponse(connectionId, "OK");
+      }
+    }
+  }
+}
+
+void sendResponse(int connectionId, String body) {
+  String response = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\nContent-Length: " + String(body.length()) + "\r\nConnection: close\r\n\r\n" + body;
+  String cipSend = "AT+CIPSEND=" + String(connectionId) + "," + String(response.length());
+  
+  espSerial.println(cipSend);
+  delay(100);
+  espSerial.print(response);
+  delay(100);
+  
+  espSerial.println("AT+CIPCLOSE=" + String(connectionId));
+}
+
+void sendAT(String cmd, int timeout) {
+  espSerial.println(cmd);
+  long int t = millis();
+  while ((t + timeout) > millis()) {
+    while (espSerial.available()) {
+      Serial.write(espSerial.read());
+    }
+  }
+}

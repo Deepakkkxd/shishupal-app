@@ -1,29 +1,26 @@
 #include <SoftwareSerial.h>
 
-// --- ESP-01 Serial Config ---
+// --- ESP-01 Serial Communication ---
 SoftwareSerial espSerial(2, 3); // Pin 2 (RX) <- ESP TX, Pin 3 (TX) -> ESP RX (via divider)
 
 // --- Wi-Fi Network Credentials ---
-const String WIFI_SSID = "First Second Third"; // Replace with your exact 3-word SSID (spaces preserved)
-const String WIFI_PASS = "";                    // Leave empty for open network, or add password
+const String WIFI_SSID = "First Second Third"; // Replace with your exact SSID
+const String WIFI_PASS = "";                   // Leave empty for open Wi-Fi
 
-// --- Motor Driver Pins (Direct 4-Wire Direction Control) ---
+// --- Motor Driver Pins (4-Wire Direction Control) ---
 const int IN1 = 6; // Left Motor Forward
 const int IN2 = 7; // Left Motor Backward
 const int IN3 = 8; // Right Motor Forward
 const int IN4 = 9; // Right Motor Backward
 
 void setup() {
-  // Configure motor driver pins
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT);
   pinMode(IN4, OUTPUT);
 
-  // Safety: ensure all motors are stationary on boot
   stopMotors();
 
-  // Initialize hardware serial for debug and software serial for ESP-01
   Serial.begin(9600);
   espSerial.begin(9600);
 
@@ -32,35 +29,31 @@ void setup() {
   Serial.println(F("    SHISHUPAL ROVER DRIVE CONTROLLER    "));
   Serial.println(F("========================================"));
 
-  // Reset and configure ESP-01
+  // Initialize and associate ESP-01
   sendAT(F("AT+RST"), 2000);
   sendAT(F("AT+CWMODE=1"), 1000);
 
-  // Join Wi-Fi Network
   Serial.println(F("[WIFI] Associating with network..."));
   sendAT("AT+CWJAP=\"" + WIFI_SSID + "\",\"" + WIFI_PASS + "\"", 6000);
 
-  // Prevent sleep and configure TCP server
-  sendAT(F("AT+SLEEP=0"), 1000);        // Disable modem sleep mode
-  sendAT(F("AT+CIPMUX=1"), 1000);       // Enable multi-connection mode
-  sendAT(F("AT+CIPSERVER=1,80"), 1000); // Start HTTP web server on port 80
-  sendAT(F("AT+CIPSTO=7200"), 1000);    // Keep socket alive (7200s timeout)
-  sendAT(F("AT+CIFSR"), 2000);          // Print assigned IP address
+  sendAT(F("AT+SLEEP=0"), 1000);
+  sendAT(F("AT+CIPMUX=1"), 1000);
+  sendAT(F("AT+CIPSERVER=1,80"), 1000);
+  sendAT(F("AT+CIPSTO=7200"), 1000);
+  sendAT(F("AT+CIFSR"), 2000);
 
-  Serial.println(F("\n[READY] System operational. Awaiting drive packets."));
+  Serial.println(F("\n[READY] System operational. Listening on Port 80."));
 }
 
 void loop() {
-  // Listen for incoming HTTP GET packets from the dashboard
   if (espSerial.available()) {
     if (espSerial.find("+IPD,")) {
-      delay(80); // Allow remaining packet headers to buffer
+      delay(80);
 
       int connectionId = espSerial.read() - '0';
       String request = espSerial.readStringUntil('\r');
       Serial.println("[HTTP RX]: " + request);
 
-      // Parse motion commands
       if (request.indexOf("/cmd/forward") != -1) {
         moveForward();
         sendResponse(connectionId, "FORWARD");
@@ -127,7 +120,7 @@ void stopMotors() {
   digitalWrite(IN4, LOW);
 }
 
-// --- HTTP Response & Socket Closure ---
+// --- HTTP Response Transmitter ---
 void sendResponse(int connectionId, String body) {
   String response = "HTTP/1.1 200 OK\r\n"
                     "Access-Control-Allow-Origin: *\r\n"

@@ -1,0 +1,156 @@
+#include <SoftwareSerial.h>
+
+// --- ESP-01 Serial Config ---
+SoftwareSerial espSerial(2, 3); // Pin 2 (RX) <- ESP TX, Pin 3 (TX) -> ESP RX (via divider)
+
+// --- Wi-Fi Network Credentials ---
+const String WIFI_SSID = "First Second Third"; // Replace with your exact 3-word SSID (spaces preserved)
+const String WIFI_PASS = "";                    // Leave empty for open network, or add password
+
+// --- Motor Driver Pins (Direct 4-Wire Direction Control) ---
+const int IN1 = 6; // Left Motor Forward
+const int IN2 = 7; // Left Motor Backward
+const int IN3 = 8; // Right Motor Forward
+const int IN4 = 9; // Right Motor Backward
+
+void setup() {
+  // Configure motor driver pins
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+
+  // Safety: ensure all motors are stationary on boot
+  stopMotors();
+
+  // Initialize hardware serial for debug and software serial for ESP-01
+  Serial.begin(9600);
+  espSerial.begin(9600);
+
+  delay(2000);
+  Serial.println(F("\n========================================"));
+  Serial.println(F("    SHISHUPAL ROVER DRIVE CONTROLLER    "));
+  Serial.println(F("========================================"));
+
+  // Reset and configure ESP-01
+  sendAT(F("AT+RST"), 2000);
+  sendAT(F("AT+CWMODE=1"), 1000);
+
+  // Join Wi-Fi Network
+  Serial.println(F("[WIFI] Associating with network..."));
+  sendAT("AT+CWJAP=\"" + WIFI_SSID + "\",\"" + WIFI_PASS + "\"", 6000);
+
+  // Prevent sleep and configure TCP server
+  sendAT(F("AT+SLEEP=0"), 1000);        // Disable modem sleep mode
+  sendAT(F("AT+CIPMUX=1"), 1000);       // Enable multi-connection mode
+  sendAT(F("AT+CIPSERVER=1,80"), 1000); // Start HTTP web server on port 80
+  sendAT(F("AT+CIPSTO=7200"), 1000);    // Keep socket alive (7200s timeout)
+  sendAT(F("AT+CIFSR"), 2000);          // Print assigned IP address
+
+  Serial.println(F("\n[READY] System operational. Awaiting drive packets."));
+}
+
+void loop() {
+  // Listen for incoming HTTP GET packets from the dashboard
+  if (espSerial.available()) {
+    if (espSerial.find("+IPD,")) {
+      delay(80); // Allow remaining packet headers to buffer
+
+      int connectionId = espSerial.read() - '0';
+      String request = espSerial.readStringUntil('\r');
+      Serial.println("[HTTP RX]: " + request);
+
+      // Parse motion commands
+      if (request.indexOf("/cmd/forward") != -1) {
+        moveForward();
+        sendResponse(connectionId, "FORWARD");
+      }
+      else if (request.indexOf("/cmd/backward") != -1) {
+        moveBackward();
+        sendResponse(connectionId, "BACKWARD");
+      }
+      else if (request.indexOf("/cmd/left") != -1) {
+        turnLeft();
+        sendResponse(connectionId, "LEFT");
+      }
+      else if (request.indexOf("/cmd/right") != -1) {
+        turnRight();
+        sendResponse(connectionId, "RIGHT");
+      }
+      else if (request.indexOf("/cmd/stop") != -1) {
+        stopMotors();
+        sendResponse(connectionId, "STOP");
+      }
+      else if (request.indexOf("/cmd/ping") != -1) {
+        sendResponse(connectionId, "PONG");
+      }
+      else {
+        sendResponse(connectionId, "OK");
+      }
+    }
+  }
+}
+
+// --- Kinematics Drive Functions ---
+void moveForward() {
+  digitalWrite(IN1, HIGH);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, LOW);
+}
+
+void moveBackward() {
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, HIGH);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, HIGH);
+}
+
+void turnLeft() {
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, HIGH);
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, LOW);
+}
+
+void turnRight() {
+  digitalWrite(IN1, HIGH);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, HIGH);
+}
+
+void stopMotors() {
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+}
+
+// --- HTTP Response & Socket Closure ---
+void sendResponse(int connectionId, String body) {
+  String response = "HTTP/1.1 200 OK\r\n"
+                    "Access-Control-Allow-Origin: *\r\n"
+                    "Content-Type: text/plain\r\n"
+                    "Content-Length: " + String(body.length()) + "\r\n"
+                    "Connection: close\r\n\r\n" + body;
+
+  String cipSend = "AT+CIPSEND=" + String(connectionId) + "," + String(response.length());
+  
+  espSerial.println(cipSend);
+  delay(40);
+  espSerial.print(response);
+  delay(40);
+  espSerial.println("AT+CIPCLOSE=" + String(connectionId));
+}
+
+// --- AT Command Stream Helper ---
+void sendAT(String cmd, int timeout) {
+  espSerial.println(cmd);
+  long int t = millis();
+  while ((t + timeout) > millis()) {
+    while (espSerial.available()) {
+      Serial.write(espSerial.read());
+    }
+  }
+}
